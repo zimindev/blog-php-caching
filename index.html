@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PHP Cache: Files, APCu and Redis | Demo</title>
+  <link rel="icon" href="data:,">
+  <link rel="canonical" href="https://blog.zimin.dev/php-cache-file-apcu-redis-examples/">
+  <style>
+    /* demo page: background, font and form controls */
+    :root { color-scheme: dark; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font: 1rem/1.5 system-ui, sans-serif; color: #e6edf3; background: #0d1117; }
+    a { color: #79c0ff; }
+    code { padding: 2px 6px; background: #21262d; border-radius: 5px; }
+    button { padding: 11px 20px; font: inherit; color: #fff; background: #1f6feb; border: 0; border-radius: 10px; cursor: pointer; }
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea { padding: 10px 12px; font: inherit; border: 2px solid #484f58; border-radius: 10px; }
+  </style>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<label for="code">Change the code and press Run (or Ctrl+Enter)</label>
+<textarea id="code" rows="16" spellcheck="false" autocapitalize="off">&lt;?php
+final class FileCache
+{
+    public function __construct(private string $folder)
+    {
+        is_dir($folder) || mkdir($folder, 0700, true);
+    }
+
+    public function remember(string $key, int $seconds, callable $make): mixed
+    {
+        $file = $this-&gt;file($key);
+        if (is_file($file)) {
+            [$expires, $value] = unserialize(file_get_contents($file), ['allowed_classes' =&gt; false]);
+            if ($expires &gt; time()) {
+                return $value;
+            }
+        }
+        $value = $make();
+
+        // first a temporary file, then rename: nobody will read half of it
+        $temp = tempnam($this-&gt;folder, 'tmp');
+        file_put_contents($temp, serialize([time() + $seconds, $value]));
+        rename($temp, $file);
+
+        return $value;
+    }
+
+    public function forget(string $key): void
+    {
+        $file = $this-&gt;file($key);
+        is_file($file) &amp;&amp; unlink($file);
+    }
+
+    private function file(string $key): string
+    {
+        return $this-&gt;folder . '/' . hash('sha256', $key) . '.cache';
+    }
+}
+
+$cache = new FileCache(sys_get_temp_dir() . '/cache');
+
+function popular(): array
+{
+    echo "   🐢 a heavy query\n";
+    usleep(200_000);
+    return ['Coffee', 'Tea'];
+}
+
+foreach ([1, 2, 3] as $visitor) {
+    $start = microtime(true);
+    $goods = $cache-&gt;remember('popular', 3600, popular(...));
+    printf("Visitor %d: %s, %d ms\n", $visitor, implode(', ', $goods), (microtime(true) - $start) * 1000);
+}
+
+$cache-&gt;forget('popular');
+echo "A new order, the cache is cleared\n";
+$cache-&gt;remember('popular', 3600, popular(...));</textarea>
+<button type="button" id="run">▶ Run</button>
+<span id="status" role="status">A saved result. Run downloads PHP (3–5 MB)</span>
+<pre id="output" tabindex="0">
+   🐢 a heavy query
+Visitor 1: Coffee, Tea, 221 ms
+Visitor 2: Coffee, Tea, 7 ms
+Visitor 3: Coffee, Tea, 0 ms
+A new order, the cache is cleared
+   🐢 a heavy query
+</pre>
+  <script src="script.js"></script>
+</body>
+</html>
